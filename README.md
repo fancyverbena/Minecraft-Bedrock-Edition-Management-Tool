@@ -25,23 +25,31 @@ GDK版への移行に伴う「起動時の強制自動更新」を **Pyroclastic
 ### ソースから実行
 
 ```powershell
-pip install requests pywin32 tqdm pycryptodome
-python "Minecraft Bedrock updater.py"
+pip install -r requirements.txt
+python "Minecarft Bedrock updater.py"        # GUI（PySide6）で起動
+python "Minecarft Bedrock updater.py" --cli  # 従来のコマンドライン画面で起動
 ```
+
+> PySide6 が入っていない環境では、自動的にコマンドライン画面で起動します。
 
 ## 使い方
 
-起動すると、最新版の自動チェックが走ります。新バージョンがあれば更新するかどうかを確認します。
+起動すると GUI が開き、現在のバージョン・最新バージョン・Pyroclastic の状態が上部に表示されます。バージョン一覧を取得して選択すれば、そのままインストールできます。ダウンロードしたパッケージは SHA256 検証のうえ `cache/downloads/` にキャッシュされ、次回は再ダウンロードしません。
+
+`--cli` を付けると従来のコマンドライン画面になります。
 
 ```text
-========== Minecraft Bedrock Edition Updater ==========
+========== Minecraft Bedrock Edition アップデーター ==========
+  現在のバージョン: 1.21.120.0  /  Pyroclastic: ✅
 0: 終了
 1: アップデートチェック
 2: バージョンダウングレード
-3: Pyroclastic のインストール / アンインストール (自動更新バイパス)
+3: Pyroclastic のインストール / アンインストール（自動更新バイパス）
 4: 言語設定
+5: Minecraftを起動
+6: フォルダを開く（インストール／セーブデータ）
 
-選択 (0-4):
+選択 (0-6):
 ```
 
 ## 各メニューの説明
@@ -51,7 +59,9 @@ python "Minecraft Bedrock updater.py"
 | **1** | アップデートチェック | 現在のバージョンと最新版を比較。更新があれば自動更新または Store を開けます|
 | **2** | バージョンダウングレード | 任意のバージョンに変更。Pyroclastic が未導入なら自動で導入されます|
 | **3** | Pyroclastic の管理 | 自動更新バイパスのインストール/アンインストール/状態確認|
-| **4** | 言語設定 | 表示言語を切り替え（設定は `config.json` に保存）|
+| **4** | 言語設定 | 表示言語を切り替え（設定は `config.json` に保存。初回はOSの言語を自動判定）|
+| **5** | Minecraftを起動 | インストール済みの Minecraft を起動 |
+| **6** | フォルダを開く | インストールフォルダ／セーブデータフォルダをエクスプローラーで開く |
 
 ## 典型的な操作フロー
 
