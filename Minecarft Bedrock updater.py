@@ -55,6 +55,8 @@ DEFAULT_MESSAGES = {
         "downgrade": "Version Downgrade",
         "install_pyroclastic": "Install / Uninstall Pyroclastic (Auto-Update Bypass)",
         "language": "Language Settings",
+        "launch": "Launch Minecraft",
+        "folders": "Open Folder (Install / Save Data)",
         "exit": "Exit",
         "select": "Select",
         "invalid_input": "Invalid input",
@@ -134,7 +136,84 @@ DEFAULT_MESSAGES = {
         "verify": "Verifying installation...",
         "location": "Installed to: {0}",
     },
+    "gui": {
+        "subtitle": "Update / downgrade Minecraft Bedrock and keep your version with Pyroclastic",
+        "current_version": "Current",
+        "latest_version": "Latest",
+        "unknown": "Unknown",
+        "check_updates": "Check for Updates",
+        "update_latest": "Update to Latest",
+        "version_list": "Versions (Onix mirror)",
+        "load_versions": "Load Version List",
+        "install_selected": "Install Selected Version",
+        "mode_auto": "Auto install",
+        "mode_uninstall_auto": "Uninstall, then auto install",
+        "mode_manual": "Manual install (open in Explorer)",
+        "pyro_install": "Install Pyroclastic",
+        "pyro_uninstall": "Uninstall Pyroclastic",
+        "launch": "Launch Minecraft",
+        "install_folder": "Install Folder",
+        "save_folder": "Save Data Folder",
+        "language": "Language",
+        "ready": "Ready",
+        "working": "Working...",
+        "no_version_selected": "Select a version from the list first.",
+        "confirm_install": "Install version {0}?\nMode: {1}",
+        "confirm_update": "Update to the latest version?",
+        "confirm_title": "Confirm",
+        "admin": "Administrator",
+        "non_admin": "Not administrator (install may fail)",
+        "update_available": "New version available: {0}",
+        "up_to_date": "You are on the latest version",
+    },
 }
+
+
+CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
+
+
+def load_config():
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_config(config):
+    try:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=4, ensure_ascii=False)
+        return True
+    except Exception:
+        return False
+
+
+def detect_system_language(available):
+    """Best-effort UI language from the OS locale.
+
+    Handles both 'ja_JP' style and Windows 'Japanese_Japan' style
+    names, and maps Chinese to the shipped zh-CN pack (slicing the
+    first two characters could never produce 'zh-CN').
+    """
+    try:
+        name = (locale.getlocale()[0] or "").lower()
+    except Exception:
+        name = ""
+    for prefix, code in (
+        ("ja", "ja"),
+        ("japanese", "ja"),
+        ("ko", "ko"),
+        ("korean", "ko"),
+        ("zh", "zh-CN"),
+        ("chinese", "zh-CN"),
+        ("en", "en"),
+        ("english", "en"),
+    ):
+        if name.startswith(prefix) and code in available:
+            return code
+    return None
 
 
 class Translator:
@@ -143,25 +222,16 @@ class Translator:
         self.current_lang = DEFAULT_LANG
         self.available_languages = self._get_available_languages()
 
-        config_path = os.path.join(BASE_DIR, "config.json")
-        if os.path.exists(config_path):
-            try:
-                with open(config_path, encoding="utf-8") as f:
-                    config = json.load(f)
-                    saved_lang = config.get("language")
-                    if saved_lang in self.available_languages:
-                        self.current_lang = saved_lang
-            except Exception:
-                pass
+        # A saved choice wins; a missing/invalid one (including the
+        # empty config shipped in the repo) falls back to the OS
+        # language instead of silently staying on the default.
+        saved_lang = load_config().get("language")
+        if saved_lang in self.available_languages:
+            self.current_lang = saved_lang
         else:
-            try:
-                sys_lang = locale.getlocale()[0]
-                if sys_lang:
-                    sys_lang = sys_lang[:2]
-                    if sys_lang in self.available_languages:
-                        self.current_lang = sys_lang
-            except Exception:
-                pass
+            detected = detect_system_language(self.available_languages)
+            if detected:
+                self.current_lang = detected
 
         self._load_messages()
         if not self.messages:
@@ -210,16 +280,16 @@ class Translator:
                 return key
 
     def save_language_setting(self):
-        config_path = os.path.join(BASE_DIR, "config.json")
-        try:
-            with open(config_path, "w", encoding="utf-8") as f:
-                json.dump({"language": self.current_lang}, f, indent=4)
-        except Exception:
-            pass
+        # Preserve other settings (e.g. auto_update_check) instead of
+        # overwriting the whole config with just the language.
+        config = load_config()
+        config["language"] = self.current_lang
+        save_config(config)
 
     def change_language(self):
         print("\n=== 言語設定 / Language Settings ===")
-        langs = list(self.available_languages.items())
+        # Stable numbering: os.listdir order is arbitrary.
+        langs = sorted(self.available_languages.items())
         if not langs:
             print("No languages available.")
             return False
@@ -227,7 +297,7 @@ class Translator:
             print(f"{i}: {name} ({code})")
         try:
             choice = int(
-                input("\n選択 / Select (1-{}): ".format(len(langs)))
+                safe_input("\n選択 / Select (1-{}): ".format(len(langs))) or ""
             )
             if 1 <= choice <= len(langs):
                 self.current_lang = langs[choice - 1][0]
@@ -243,6 +313,31 @@ class Translator:
 
 
 tr = Translator()
+
+
+def safe_input(prompt=""):
+    """input() that returns None on EOF / Ctrl+C instead of crashing."""
+    try:
+        return input(prompt)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+
+
+def ask_yes_no(prompt, default=False):
+    """Accept y/yes/はい (and n/no/いいえ); empty answer = default."""
+    while True:
+        answer = safe_input(prompt)
+        if answer is None:
+            return False
+        answer = answer.strip().lower()
+        if not answer:
+            return default
+        if answer in ("y", "yes", "はい", "うん"):
+            return True
+        if answer in ("n", "no", "いいえ"):
+            return False
+        print(tr.get("main_menu.invalid_input"))
 
 
 def is_admin():
@@ -409,12 +504,14 @@ def private_temp_path(filename):
     return path
 
 
-def download_verified(url, filename, expected_sha256, label):
+def download_verified(url, filename, expected_sha256, label, progress=None):
     """Download to a private temp file and verify its SHA-256.
 
     Fails closed: when GitHub reports no digest for the asset, or the
     downloaded bytes do not match it, nothing is returned and the
     partial file is removed, so unverified bytes are never installed.
+    progress(done_bytes, total_bytes), when given, replaces the tqdm
+    console bar (used by the GUI progress bar).
     """
     if not expected_sha256:
         print(f"❌ {label}: リリース情報に SHA256 が無いため、検証できないダウンロードを中止しました")
@@ -425,14 +522,22 @@ def download_verified(url, filename, expected_sha256, label):
             r.raise_for_status()
             total = int(r.headers.get("content-length", 0))
             h = hashlib.sha256()
-            with tqdm(
-                total=total, unit="iB", unit_scale=True
-            ) as bar, open(temp_path, "wb") as f:
-                for chunk in r.iter_content(chunk_size=1024 * 1024):
-                    if chunk:
-                        h.update(chunk)
-                        f.write(chunk)
-                        bar.update(len(chunk))
+            done = 0
+            bar = None if progress else tqdm(total=total, unit="iB", unit_scale=True)
+            try:
+                with open(temp_path, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            h.update(chunk)
+                            f.write(chunk)
+                            done += len(chunk)
+                            if progress:
+                                progress(done, total)
+                            elif bar:
+                                bar.update(len(chunk))
+            finally:
+                if bar:
+                    bar.close()
         actual = h.hexdigest()
         if actual.lower() != expected_sha256.lower():
             print(f"❌ {label}: SHA256 が一致しません (expected {expected_sha256}, got {actual})")
@@ -618,7 +723,7 @@ def pyroclastic_menu():
     else:
         print(tr.get("pyroclastic.status_not_installed"))
 
-    sel = input(tr.get("pyroclastic.menu_prompt")).strip()
+    sel = (safe_input(tr.get("pyroclastic.menu_prompt")) or "0").strip()
     if sel == "1":
         install_pyroclastic()
     elif sel == "2":
@@ -735,10 +840,26 @@ def get_latest_bedrock_version():
 
 
 def version_tuple(v):
-    try:
-        return tuple(int(x) for x in v.split("."))
-    except Exception:
+    """Version as a 4-part tuple, so 1.21.120 == 1.21.120.0.
+
+    Sources disagree on part count (manifest 3 parts, AppxManifest 4,
+    Onix tags sometimes carry a leading 'v'); comparing raw tuples
+    made 1.21.120 < 1.21.120.0 true and produced false update prompts.
+    Returns () when no numeric version can be read.
+    """
+    if not v:
         return ()
+    text = str(v).strip().lstrip("vV")
+    match = re.search(r"\d+(?:\.\d+)*", text)
+    if not match:
+        return ()
+    parts = [int(x) for x in match.group(0).split(".")]
+    return tuple((parts + [0, 0, 0, 0])[:4])
+
+
+def versions_equal(a, b):
+    ta, tb = version_tuple(a), version_tuple(b)
+    return bool(ta) and ta == tb
 
 
 def compare_versions(a, b):
@@ -754,21 +875,37 @@ def compare_versions(a, b):
     return result
 
 
-def get_onix_versions():
+def get_onix_versions(max_pages=3):
+    """Installable Onix releases, newest first.
+
+    The GitHub API defaults to 30 releases per page, which hid older
+    versions from the downgrade list; fetch up to 300 instead.
+    """
+    releases = []
     try:
-        r = requests.get(
-            ONIX_RELEASES_API, headers=GITHUB_HEADERS, timeout=10
-        )
-        r.raise_for_status()
-        releases = r.json()
-        return [
-            (rel["tag_name"], rel["assets"])
-            for rel in releases
-            if rel["assets"]
-        ]
+        for page in range(1, max_pages + 1):
+            r = requests.get(
+                ONIX_RELEASES_API,
+                headers=GITHUB_HEADERS,
+                params={"per_page": 100, "page": page},
+                timeout=15,
+            )
+            r.raise_for_status()
+            batch = r.json()
+            if not batch:
+                break
+            releases.extend(batch)
+            if len(batch) < 100:
+                break
     except Exception as e:
         print(f"⚠️ Onix バージョン一覧取得失敗: {e}")
-        return []
+        if not releases:
+            return []
+    return [
+        (rel["tag_name"], rel["assets"])
+        for rel in releases
+        if rel.get("assets") and not rel.get("draft")
+    ]
 
 
 def find_asset_url(
@@ -805,7 +942,7 @@ def filter_installable_releases(vers):
     return result
 
 
-def select_release_paged(releases, page_size=RELEASES_PER_PAGE):
+def select_release_paged(releases, page_size=RELEASES_PER_PAGE, current_version=None):
     total = len(releases)
     if total == 0:
         print(tr.get("downgrade.no_versions"))
@@ -830,10 +967,11 @@ def select_release_paged(releases, page_size=RELEASES_PER_PAGE):
         for i in range(start, end):
             tag = releases[i][0]
             fname = releases[i][2]
-            print(f"{i + 1}: {tag}  ({fname})")
+            marker = "  ← 現在" if versions_equal(tag, current_version) else ""
+            print(f"{i + 1}: {tag}  ({fname}){marker}")
 
         print(tr.get("downgrade.page_help"))
-        sel = input(tr.get("downgrade.select_prompt")).strip().lower()
+        sel = (safe_input(tr.get("downgrade.select_prompt")) or "q").strip().lower()
 
         if sel == "q":
             return None
@@ -858,32 +996,72 @@ def select_release_paged(releases, page_size=RELEASES_PER_PAGE):
         print(tr.get("downgrade.invalid_input"))
 
 
-def download_bundle(url, filename, expected_sha256=None):
+DOWNLOAD_CACHE_DIR = os.path.join(CACHE_DIR, "downloads")
+
+
+def download_bundle(url, filename, expected_sha256=None, progress=None):
+    """Verified package download, cached under cache/downloads/.
+
+    Packages are ~2 GB, so re-downloading on every attempt (or after
+    a failed install) was the slowest part of using this tool. A
+    cached file is only reused after its SHA-256 is re-verified
+    against the release digest, and install_appx re-verifies again
+    right before installing.
+    """
     print(f"\n{tr.get('update.downloading', filename)}")
+    if not expected_sha256:
+        print(f"❌ {tr.get('update.download_failed', filename)}: SHA256 がありません")
+        return None
+
+    cache_path = os.path.join(
+        DOWNLOAD_CACHE_DIR, sanitize_filename(filename)
+    )
+    try:
+        if os.path.exists(cache_path) and sha256_file(cache_path) == expected_sha256.lower():
+            print(f"✅ キャッシュを使用します: {cache_path}")
+            if progress:
+                size = os.path.getsize(cache_path)
+                progress(size, size)
+            return cache_path
+    except Exception:
+        pass
+
     # The file name comes from a remote release asset: sanitize it and
-    # store the download under a private, unpredictable temp name
-    # instead of os.path.join(tempdir, filename), which allowed both
-    # path traversal ('../' in the asset name) and pre-creation /
-    # swapping of the file by another local process.
+    # download under a private, unpredictable temp name instead of
+    # os.path.join(tempdir, filename), which allowed both path
+    # traversal ('../' in the asset name) and pre-creation / swapping
+    # of the file by another local process.
     temp_path = download_verified(
-        url, filename, expected_sha256, tr.get("update.downloading", filename)
+        url,
+        filename,
+        expected_sha256,
+        tr.get("update.downloading", filename),
+        progress=progress,
     )
     if not temp_path:
         print(f"❌ {tr.get('update.download_failed', filename)}")
         return None
 
-    print(f"✅ {tr.get('update.download_complete', temp_path)}")
+    try:
+        os.makedirs(DOWNLOAD_CACHE_DIR, exist_ok=True)
+        shutil.move(temp_path, cache_path)
+        print(f"✅ {tr.get('update.download_complete', cache_path)}")
+        return cache_path
+    except Exception:
+        # Cache unavailable (e.g. read-only folder): fall back to the
+        # verified temp file and clean it up on exit as before.
+        print(f"✅ {tr.get('update.download_complete', temp_path)}")
 
-    def cleanup_temp_file():
-        try:
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
-                print("✨ 一時ファイルを削除しました")
-        except Exception as e:
-            print(f"⚠️ 一時ファイルの削除に失敗: {e}")
+        def cleanup_temp_file():
+            try:
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+                    print("✨ 一時ファイルを削除しました")
+            except Exception as e:
+                print(f"⚠️ 一時ファイルの削除に失敗: {e}")
 
-    atexit.register(cleanup_temp_file)
-    return temp_path
+        atexit.register(cleanup_temp_file)
+        return temp_path
 
 
 def uninstall_minecraft():
@@ -902,10 +1080,20 @@ def uninstall_minecraft():
     return False
 
 
-def install_appx(path, force=False):
+def install_appx(path, force=False, expected_sha256=None):
     if not is_admin():
         print("⚠️ 管理者権限が必要です。")
         return False
+    if expected_sha256:
+        # Re-verify immediately before installing: the package may
+        # have sat in the download cache since it was checked.
+        try:
+            if sha256_file(path) != expected_sha256.lower():
+                print("❌ パッケージの SHA256 が一致しないため、インストールを中止しました")
+                return False
+        except Exception as e:
+            print(f"❌ パッケージを確認できません: {e}")
+            return False
 
     print(tr.get("update.installing"))
     try:
@@ -929,7 +1117,7 @@ def install_appx(path, force=False):
 
         if "0x80073D06" in combined and not force:
             print("↺ 新しいバージョンが存在 → 強制インストールで処理開始")
-            return install_appx(path, force=True)
+            return install_appx(path, force=True, expected_sha256=expected_sha256)
 
         print(f"❌ {tr.get('update.install_failed', combined.strip())}")
         return False
@@ -956,7 +1144,7 @@ def start_update_with_powershell():
 
     url, fname, tag, digest = None, None, None, None
     for r_tag, r_url, r_fname, r_digest in installable:
-        if r_tag.replace("v", "") == latest_version:
+        if versions_equal(r_tag, latest_version):
             url, fname, tag, digest = r_url, r_fname, r_tag, r_digest
             break
 
@@ -966,6 +1154,11 @@ def start_update_with_powershell():
         )
         tag, url, fname, digest = installable[0]
         print(f"⚠️ {tr.get('update.using_fallback', tag)}")
+        # The newest mirror release is not necessarily the version
+        # that was asked for; never install it silently.
+        if not ask_yes_no(f"バージョン {tag} をインストールしますか？ (y/n): "):
+            print(tr.get("downgrade.cancelled"))
+            return
 
     print(tr.get("update.selected_release", tag, fname))
 
@@ -983,7 +1176,7 @@ def start_update_with_powershell():
     except Exception:
         pass
 
-    if install_appx(path):
+    if install_appx(path, expected_sha256=digest):
         print(f"\n✨ {tr.get('update.update_complete')}: {tag}")
         if is_pyroclastic_installed():
             print("ℹ️ Pyroclastic は既にインストールされています")
@@ -998,7 +1191,7 @@ def start_update_with_powershell():
 
 def downgrade_minecraft():
     print("\n⚠️ " + tr.get("downgrade.warning"))
-    if input(tr.get("downgrade.proceed")).lower() != "y":
+    if not ask_yes_no(tr.get("downgrade.proceed")):
         return
 
     if is_pyroclastic_installed():
@@ -1008,7 +1201,7 @@ def downgrade_minecraft():
         if not install_pyroclastic():
             print("⚠️ Pyroclastic のインストールに失敗しました。")
             print("   自動更新が有効なままダウングレードを続行しますか？")
-            if input(tr.get("downgrade.proceed")).lower() != "y":
+            if not ask_yes_no(tr.get("downgrade.proceed")):
                 return
 
     vers = get_onix_versions()
@@ -1029,25 +1222,41 @@ def downgrade_minecraft():
         )
     )
 
-    idx = select_release_paged(installable, page_size=RELEASES_PER_PAGE)
+    exe = get_minecraft_windows_path()
+    current = get_current_version(exe) if exe else None
+    if current:
+        print(tr.get("update.current_version", current))
+    idx = select_release_paged(
+        installable, page_size=RELEASES_PER_PAGE, current_version=current
+    )
     if idx is None:
         print(tr.get("downgrade.cancelled"))
         return
 
     tag, url, fname, digest = installable[idx]
 
-    mode = input(tr.get("downgrade.select_mode")).strip()
+    while True:
+        mode = (safe_input(tr.get("downgrade.select_mode")) or "").strip()
+        if mode in {"1", "2", "3"}:
+            break
+        if mode.lower() == "q":
+            print(tr.get("downgrade.cancelled"))
+            return
+        print(tr.get("downgrade.invalid_input"))
+
+    # Download first: mode 3 used to uninstall Minecraft before the
+    # replacement package was even fetched, so a failed download left
+    # the user with no Minecraft at all.
+    path = download_bundle(url, fname, digest)
+    if not path:
+        return
 
     if mode == "3":
         if not uninstall_minecraft():
             return
 
-    path = download_bundle(url, fname, digest)
-    if not path:
-        return
-
     if mode in {"1", "3"}:
-        if install_appx(path):
+        if install_appx(path, expected_sha256=digest):
             print(f"\n✨ {tr.get('downgrade.success')}")
             if not is_pyroclastic_installed():
                 print("🔄 Pyroclastic を再適用します...")
@@ -1058,11 +1267,100 @@ def downgrade_minecraft():
         print("\n" + tr.get("downgrade.auto_failed"))
 
     print(tr.get("downgrade.manual_instructions", path))
-    if input(tr.get("downgrade.open_folder")).lower() == "y":
+    if ask_yes_no(tr.get("downgrade.open_folder")):
         open_in_explorer(path)
+    # A manual install replaces the install folder, dropping the
+    # Pyroclastic DLL with it; wait for the user, then re-apply.
+    answer = safe_input("手動インストールが終わったら Enter を押してください（スキップは q）: ")
+    if answer is not None and answer.strip().lower() != "q":
+        if not is_pyroclastic_installed():
+            print("🔄 Pyroclastic を再適用します...")
+            install_pyroclastic()
+
+
+def launch_minecraft():
+    exe = get_minecraft_windows_path()
+    try:
+        if exe:
+            subprocess.Popen([exe], cwd=os.path.dirname(exe))
+        else:
+            subprocess.Popen(
+                ["explorer", f"shell:AppsFolder\\{MINECRAFT_PFN}!App"]
+            )
+        print("🚀 Minecraft を起動しました")
+        return True
+    except Exception as e:
+        print(f"❌ Minecraft を起動できません: {e}")
+        return False
+
+
+def save_data_folders():
+    """Existing save-data folders, GDK layout first, then UWP."""
+    folders = []
+    appdata = os.environ.get("APPDATA", "")
+    localappdata = os.environ.get("LOCALAPPDATA", "")
+    gdk_users = os.path.join(appdata, "Minecraft Bedrock", "Users")
+    if os.path.isdir(gdk_users):
+        for user_id in sorted(os.listdir(gdk_users)):
+            candidate = os.path.join(
+                gdk_users, user_id, "games", "com.mojang"
+            )
+            if os.path.isdir(candidate):
+                folders.append(candidate)
+    uwp = os.path.join(
+        localappdata, "Packages", MINECRAFT_PFN,
+        "LocalState", "games", "com.mojang",
+    )
+    if os.path.isdir(uwp):
+        folders.append(uwp)
+    return folders
+
+
+def open_folder(path):
+    if path and os.path.isdir(path):
+        try:
+            subprocess.Popen(["explorer", path])
+            return True
+        except Exception:
+            pass
+    print(f"❌ フォルダが見つかりません: {path}")
+    return False
+
+
+def folders_menu():
+    print("\n1: インストールフォルダ")
+    print("2: セーブデータフォルダ")
+    print("0: 戻る")
+    sel = (safe_input(tr.get("main_menu.select") + ": ") or "0").strip()
+    if sel == "1":
+        open_folder(get_minecraft_install_folder())
+    elif sel == "2":
+        folders = save_data_folders()
+        if not folders:
+            print("❌ セーブデータフォルダが見つかりません")
+        elif len(folders) == 1:
+            open_folder(folders[0])
+        else:
+            for i, folder in enumerate(folders, 1):
+                print(f"{i}: {folder}")
+            choice = (safe_input(tr.get("main_menu.select") + ": ") or "").strip()
+            if choice.isdigit() and 1 <= int(choice) <= len(folders):
+                open_folder(folders[int(choice) - 1])
+
+
+def current_status():
+    exe = get_minecraft_windows_path()
+    return {
+        "version": get_current_version(exe) if exe else None,
+        "pyroclastic": is_pyroclastic_installed(),
+        "admin": is_admin(),
+        "install_folder": get_minecraft_install_folder(),
+    }
 
 
 def check_for_updates_auto():
+    if load_config().get("auto_update_check") is False:
+        return False
     last_check_file = os.path.join(CACHE_DIR, "last_check.json")
     try:
         if os.path.exists(last_check_file):
@@ -1081,12 +1379,15 @@ def check_for_updates_auto():
     cur = get_current_version(exe) if exe else None
     lat = get_latest_bedrock_version()
 
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    try:
-        with open(last_check_file, "w") as f:
-            json.dump({"last_check": time.time()}, f)
-    except Exception:
-        pass
+    # Only remember the check when it actually succeeded; recording a
+    # failed check suppressed retries for the next 24 hours.
+    if lat:
+        try:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            with open(last_check_file, "w") as f:
+                json.dump({"last_check": time.time()}, f)
+        except Exception:
+            pass
 
     if cur and lat:
         print(tr.get("update.current_version", cur))
@@ -1111,12 +1412,11 @@ def main():
     if not is_admin():
         print("⚠️ このツールは管理者権限が必要です。")
         print("   UAC を承認すると管理者権限で再起動します。")
-        ans = input("昇格して再起動しますか？ (y/n): ").strip().lower()
-        if ans == "y":
+        if ask_yes_no("昇格して再起動しますか？ (y/n): "):
             if elevate_and_exit():
                 sys.exit(0)
             print("❌ 昇格できませんでした。")
-            input("Enter で終了…")
+            safe_input("Enter で終了…")
             sys.exit(1)
         else:
             print("⚠️ 非管理者モードで起動します。")
@@ -1124,31 +1424,38 @@ def main():
         if was_elevated:
             print("✅ 管理者権限で起動しました")
 
-    if is_pyroclastic_installed():
-        print("💡 Pyroclastic はインストール済みです（自動更新バイパス有効）")
-
     if check_for_updates_auto():
-        if input(tr.get("update.proceed_with_update")).lower() == "y":
+        if ask_yes_no(tr.get("update.proceed_with_update")):
             start_update_with_powershell()
 
+    status = current_status()
     while True:
         print("\n" + tr.get("main_menu.title"))
+        pyro = "Pyroclastic: ✅" if status["pyroclastic"] else "Pyroclastic: ❌"
+        print(
+            f"  {tr.get('update.current_version', status['version'] or tr.get('update.get_failed'))}"
+            f"  /  {pyro}"
+        )
         options = [
             ("exit", "0"),
             ("update_check", "1"),
             ("downgrade", "2"),
             ("install_pyroclastic", "3"),
             ("language", "4"),
+            ("launch", "5"),
+            ("folders", "6"),
         ]
 
         for key, num in options:
             print(f"{num}: {tr.get(f'main_menu.{key}')}")
 
-        sel = input(
-            f"\n{tr.get('main_menu.select')} (0-4): "
-        ).strip()
+        sel = (safe_input(
+            f"\n{tr.get('main_menu.select')} (0-6): "
+        ) or "0").strip()
+        if sel.lower() == "q":
+            break
 
-        if not sel.isdigit() or not (0 <= int(sel) <= 4):
+        if not sel.isdigit() or not (0 <= int(sel) <= 6):
             print(tr.get("main_menu.invalid_input"))
             continue
 
@@ -1170,9 +1477,9 @@ def main():
                 if c and l:
                     if c < l:
                         print(f"\n🚨 {tr.get('update.new_version_available', lat)}")
-                        sub = input(
+                        sub = (safe_input(
                             "\n1: 自動更新  2: Store を開く: "
-                        ).strip()
+                        ) or "").strip()
                         if sub == "1":
                             start_update_with_powershell()
                         elif sub == "2":
@@ -1185,12 +1492,543 @@ def main():
             pyroclastic_menu()
         elif sel_num == 4:
             tr.change_language()
+        elif sel_num == 5:
+            launch_minecraft()
+        elif sel_num == 6:
+            folders_menu()
+
+        if sel_num in (1, 2, 3):
+            status = current_status()
+
+
+# ---------------------------------------------------------------------------
+# PySide6 GUI (default). The CLI above is kept: run with --cli.
+# Long operations run on a worker thread; their print() output is routed
+# into the log view and download progress into the progress bar, so the
+# verified CLI code paths (SHA-256 checks, strict PowerShell, cache) are
+# reused as-is instead of being duplicated for the GUI.
+# ---------------------------------------------------------------------------
+
+GUI_QSS = """
+QWidget { background: #17171d; color: #ececf1; font-size: 13px; }
+QFrame#card { background: #20202a; border: 1px solid #2e2e3d; border-radius: 12px; }
+QLabel#title { font-size: 22px; font-weight: 700; }
+QLabel#subtitle { color: #a7a7b8; }
+QLabel#statusValue { font-size: 16px; font-weight: 700; }
+QLabel#statusLabel { color: #a7a7b8; font-size: 11px; }
+QPushButton {
+    background: #2a2a38; border: 1px solid #3a3a4d; border-radius: 8px;
+    padding: 8px 14px;
+}
+QPushButton:hover { background: #343446; }
+QPushButton:disabled { color: #6d6d80; background: #23232e; }
+QPushButton#primary { background: #7c5cff; border-color: #7c5cff; color: white; font-weight: 700; }
+QPushButton#primary:hover { background: #8d70ff; }
+QPushButton#primary:disabled { background: #4a3f7a; color: #b9b3d9; }
+QListWidget, QPlainTextEdit, QComboBox {
+    background: #1b1b24; border: 1px solid #2e2e3d; border-radius: 8px; padding: 4px;
+}
+QListWidget::item { padding: 6px 8px; border-radius: 6px; }
+QListWidget::item:selected { background: #7c5cff; color: white; }
+QProgressBar {
+    background: #1b1b24; border: 1px solid #2e2e3d; border-radius: 6px;
+    text-align: center; height: 18px;
+}
+QProgressBar::chunk { background: #7c5cff; border-radius: 6px; }
+"""
+
+
+def run_gui():
+    try:
+        from PySide6.QtCore import QObject, Qt, QThread, Signal
+        from PySide6.QtWidgets import (
+            QApplication, QComboBox, QFrame, QHBoxLayout, QLabel,
+            QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+            QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget,
+        )
+    except ImportError:
+        print("PySide6 が無いため CLI で起動します（pip install PySide6 で GUI が使えます）")
+        return main()
+
+    import contextlib
+
+    class Worker(QThread):
+        log = Signal(str)
+        progress = Signal(int, int)
+        done = Signal(bool, object)
+
+        def __init__(self, fn):
+            super().__init__()
+            self.fn = fn
+
+        def run(self):
+            worker = self
+
+            class LogWriter:
+                def __init__(self):
+                    self.buffer = ""
+
+                def write(self, text):
+                    self.buffer += text
+                    while "\n" in self.buffer:
+                        line, self.buffer = self.buffer.split("\n", 1)
+                        if line.strip():
+                            worker.log.emit(line)
+
+                def flush(self):
+                    if self.buffer.strip():
+                        worker.log.emit(self.buffer)
+                    self.buffer = ""
+
+            writer = LogWriter()
+            try:
+                with contextlib.redirect_stdout(writer):
+                    result = self.fn(
+                        lambda done, total: worker.progress.emit(done, total),
+                        lambda message: worker.log.emit(str(message)),
+                    )
+                writer.flush()
+                self.done.emit(bool(result), result)
+            except Exception:
+                writer.flush()
+                self.log.emit(traceback.format_exc())
+                self.done.emit(False, None)
+
+    class MainWindow(QMainWindow):
+        def __init__(self):
+            super().__init__()
+            self.worker = None
+            self._workers = []
+            self.pyro_installed = False
+            self.latest_version = None
+            self.current_version = None
+            self.setWindowTitle("Minecraft Bedrock Edition Updater")
+            self.resize(880, 680)
+            self.setStyleSheet(GUI_QSS)
+
+            root = QWidget()
+            layout = QVBoxLayout(root)
+            layout.setContentsMargins(18, 18, 18, 18)
+            layout.setSpacing(12)
+
+            self.title_label = QLabel("Minecraft Bedrock Edition Updater")
+            self.title_label.setObjectName("title")
+            self.subtitle_label = QLabel()
+            self.subtitle_label.setObjectName("subtitle")
+            layout.addWidget(self.title_label)
+            layout.addWidget(self.subtitle_label)
+
+            # Status card: current / latest / Pyroclastic / admin
+            status_card = QFrame()
+            status_card.setObjectName("card")
+            status_layout = QHBoxLayout(status_card)
+            self.status_values = {}
+            self.status_labels = {}
+            for key in ("current", "latest", "pyro", "admin"):
+                box = QVBoxLayout()
+                label = QLabel()
+                label.setObjectName("statusLabel")
+                value = QLabel("-")
+                value.setObjectName("statusValue")
+                box.addWidget(label)
+                box.addWidget(value)
+                status_layout.addLayout(box)
+                self.status_labels[key] = label
+                self.status_values[key] = value
+            layout.addWidget(status_card)
+
+            # Version list card
+            list_card = QFrame()
+            list_card.setObjectName("card")
+            list_layout = QVBoxLayout(list_card)
+            list_header = QHBoxLayout()
+            self.version_list_label = QLabel()
+            self.load_button = QPushButton()
+            self.load_button.clicked.connect(self.load_versions)
+            list_header.addWidget(self.version_list_label)
+            list_header.addStretch(1)
+            list_header.addWidget(self.load_button)
+            list_layout.addLayout(list_header)
+            self.version_list = QListWidget()
+            list_layout.addWidget(self.version_list)
+            install_row = QHBoxLayout()
+            self.mode_combo = QComboBox()
+            self.install_button = QPushButton()
+            self.install_button.setObjectName("primary")
+            self.install_button.clicked.connect(self.install_selected)
+            install_row.addWidget(self.mode_combo, 1)
+            install_row.addWidget(self.install_button)
+            list_layout.addLayout(install_row)
+            layout.addWidget(list_card, 1)
+
+            # Action buttons
+            actions = QHBoxLayout()
+            self.check_button = QPushButton()
+            self.check_button.clicked.connect(self.check_updates)
+            self.update_button = QPushButton()
+            self.update_button.setObjectName("primary")
+            self.update_button.clicked.connect(self.update_latest)
+            self.pyro_button = QPushButton()
+            self.pyro_button.clicked.connect(self.toggle_pyroclastic)
+            self.launch_button = QPushButton()
+            self.launch_button.clicked.connect(lambda: launch_minecraft())
+            self.folder_button = QPushButton()
+            self.folder_button.clicked.connect(self.show_folder_menu)
+            for button in (
+                self.check_button, self.update_button, self.pyro_button,
+                self.launch_button, self.folder_button,
+            ):
+                actions.addWidget(button)
+            layout.addLayout(actions)
+
+            # Progress + log
+            self.progress_bar = QProgressBar()
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(0)
+            layout.addWidget(self.progress_bar)
+            self.log_view = QPlainTextEdit()
+            self.log_view.setReadOnly(True)
+            self.log_view.setMaximumBlockCount(2000)
+            layout.addWidget(self.log_view, 1)
+
+            # Footer: language + state
+            footer = QHBoxLayout()
+            self.language_label = QLabel()
+            self.language_combo = QComboBox()
+            for code, name in sorted(tr.available_languages.items()):
+                self.language_combo.addItem(f"{name} ({code})", code)
+            index = self.language_combo.findData(tr.current_lang)
+            if index >= 0:
+                self.language_combo.setCurrentIndex(index)
+            self.language_combo.currentIndexChanged.connect(self.change_language)
+            self.state_label = QLabel()
+            footer.addWidget(self.language_label)
+            footer.addWidget(self.language_combo)
+            footer.addStretch(1)
+            footer.addWidget(self.state_label)
+            layout.addLayout(footer)
+
+            self.setCentralWidget(root)
+            self.retranslate()
+            # Sequential: starting both at once would make the second
+            # worker a no-op while the first is still running.
+            if load_config().get("auto_update_check") is not False:
+                self.refresh_status(then=self.check_updates)
+            else:
+                self.refresh_status()
+
+        # -- helpers ---------------------------------------------------
+        def log(self, message):
+            self.log_view.appendPlainText(str(message))
+
+        def set_busy(self, busy):
+            for button in (
+                self.load_button, self.install_button, self.check_button,
+                self.update_button, self.pyro_button,
+            ):
+                button.setEnabled(not busy)
+            self.state_label.setText(
+                tr.get("gui.working") if busy else tr.get("gui.ready")
+            )
+            if not busy:
+                self.progress_bar.setRange(0, 100)
+                self.progress_bar.setValue(0)
+
+        def start_worker(self, fn, on_done=None):
+            if self.worker and self.worker.isRunning():
+                return
+            self.set_busy(True)
+            worker = Worker(fn)
+            self.worker = worker
+            self._workers.append(worker)
+            worker.log.connect(self.log)
+            worker.progress.connect(self.on_progress)
+
+            def finished(ok, result):
+                # Clear before on_done: handlers often chain the next
+                # operation (e.g. refresh status), which must not be
+                # swallowed by the still-finishing previous thread.
+                if worker in self._workers:
+                    self._workers.remove(worker)
+                if self.worker is worker:
+                    self.worker = None
+                self.set_busy(False)
+                if on_done:
+                    on_done(ok, result)
+
+            worker.done.connect(finished)
+            worker.start()
+
+        def on_progress(self, done, total):
+            if total > 0:
+                self.progress_bar.setRange(0, 100)
+                self.progress_bar.setValue(int(done * 100 / total))
+            else:
+                self.progress_bar.setRange(0, 0)
+
+        def confirm(self, text):
+            return QMessageBox.question(
+                self, tr.get("gui.confirm_title"), text
+            ) == QMessageBox.Yes
+
+        def retranslate(self):
+            self.subtitle_label.setText(tr.get("gui.subtitle"))
+            self.status_labels["current"].setText(tr.get("gui.current_version"))
+            self.status_labels["latest"].setText(tr.get("gui.latest_version"))
+            self.status_labels["pyro"].setText("Pyroclastic")
+            self.status_labels["admin"].setText(tr.get("gui.admin"))
+            self.version_list_label.setText(tr.get("gui.version_list"))
+            self.load_button.setText(tr.get("gui.load_versions"))
+            self.install_button.setText(tr.get("gui.install_selected"))
+            self.mode_combo.clear()
+            self.mode_combo.addItems([
+                tr.get("gui.mode_auto"),
+                tr.get("gui.mode_uninstall_auto"),
+                tr.get("gui.mode_manual"),
+            ])
+            self.check_button.setText(tr.get("gui.check_updates"))
+            self.update_button.setText(tr.get("gui.update_latest"))
+            self.pyro_button.setText(tr.get("gui.pyro_install"))
+            self.launch_button.setText(tr.get("gui.launch"))
+            self.folder_button.setText(tr.get("main_menu.folders"))
+            self.language_label.setText(tr.get("gui.language"))
+            self.state_label.setText(tr.get("gui.ready"))
+
+        def change_language(self):
+            code = self.language_combo.currentData()
+            if code and code != tr.current_lang:
+                tr.current_lang = code
+                tr._load_messages()
+                if not tr.messages:
+                    tr.messages = DEFAULT_MESSAGES
+                tr.save_language_setting()
+                self.retranslate()
+                self.refresh_status()
+
+        # -- operations ------------------------------------------------
+        def refresh_status(self, then=None):
+            def work(progress, log):
+                return current_status()
+
+            def done(ok, status):
+                if ok and status:
+                    self._apply_status(status)
+                if then:
+                    then()
+
+            self.start_worker(work, done)
+
+        def _apply_status(self, status):
+            self.current_version = status["version"]
+            self.pyro_installed = status["pyroclastic"]
+            self.status_values["current"].setText(
+                status["version"] or tr.get("gui.unknown")
+            )
+            self.status_values["pyro"].setText(
+                "✅" if status["pyroclastic"] else "❌"
+            )
+            self.pyro_button.setText(
+                tr.get("gui.pyro_uninstall")
+                if status["pyroclastic"]
+                else tr.get("gui.pyro_install")
+            )
+            self.status_values["admin"].setText(
+                "✅" if status["admin"] else "❌"
+            )
+
+        def check_updates(self):
+            def work(progress, log):
+                exe = get_minecraft_windows_path()
+                cur = get_current_version(exe) if exe else None
+                lat = get_latest_bedrock_version()
+                return {"current": cur, "latest": lat}
+
+            def done(ok, result):
+                if not result:
+                    return
+                self.current_version = result["current"]
+                self.latest_version = result["latest"]
+                self.status_values["current"].setText(
+                    result["current"] or tr.get("gui.unknown")
+                )
+                self.status_values["latest"].setText(
+                    result["latest"] or tr.get("gui.unknown")
+                )
+                if result["current"] and result["latest"]:
+                    if version_tuple(result["current"]) < version_tuple(result["latest"]):
+                        self.log(tr.get("gui.update_available", result["latest"]))
+                    else:
+                        self.log(tr.get("gui.up_to_date"))
+
+            self.start_worker(work, done)
+
+        def load_versions(self):
+            def work(progress, log):
+                return filter_installable_releases(get_onix_versions())
+
+            def done(ok, installable):
+                self.version_list.clear()
+                if not installable:
+                    self.log(tr.get("downgrade.no_versions"))
+                    return
+                for tag, url, fname, digest in installable:
+                    marker = "  ← 現在" if versions_equal(tag, self.current_version) else ""
+                    item = QListWidgetItem(f"{tag}  ({fname}){marker}")
+                    item.setData(Qt.UserRole, (tag, url, fname, digest))
+                    self.version_list.addItem(item)
+                self.log(
+                    tr.get(
+                        "downgrade.total_installable",
+                        len(installable), RELEASES_PER_PAGE,
+                    )
+                )
+
+            self.start_worker(work, done)
+
+        def install_selected(self):
+            item = self.version_list.currentItem()
+            if not item:
+                QMessageBox.information(
+                    self, tr.get("gui.confirm_title"),
+                    tr.get("gui.no_version_selected"),
+                )
+                return
+            tag, url, fname, digest = item.data(Qt.UserRole)
+            mode = self.mode_combo.currentIndex()  # 0 auto, 1 uninstall+auto, 2 manual
+            if not self.confirm(
+                tr.get("gui.confirm_install", tag, self.mode_combo.currentText())
+            ):
+                return
+            self._install_package(tag, url, fname, digest, mode)
+
+        def _install_package(self, tag, url, fname, digest, mode):
+            def work(progress, log):
+                # Download first, uninstall after (see CLI downgrade).
+                path = download_bundle(url, fname, digest, progress=progress)
+                if not path:
+                    return None
+                if mode == 2:
+                    return ("manual", path)
+                if mode == 1 and not uninstall_minecraft():
+                    return None
+                if not install_appx(path, expected_sha256=digest):
+                    return None
+                if not is_pyroclastic_installed():
+                    install_pyroclastic()
+                return ("done", path)
+
+            def done(ok, result):
+                self.refresh_status()
+                if not result:
+                    return
+                kind, path = result
+                if kind == "manual":
+                    open_in_explorer(path)
+                    QMessageBox.information(
+                        self, tr.get("gui.confirm_title"),
+                        tr.get("downgrade.manual_instructions", path),
+                    )
+                    def reapply(progress, log):
+                        if not is_pyroclastic_installed():
+                            return install_pyroclastic()
+                        return True
+                    self.start_worker(
+                        reapply, lambda ok2, r2: self.refresh_status()
+                    )
+                else:
+                    self.log(tr.get("downgrade.success"))
+
+            self.start_worker(work, done)
+
+        def update_latest(self):
+            if not self.confirm(tr.get("gui.confirm_update")):
+                return
+
+            def fetch(progress, log):
+                latest = get_latest_bedrock_version()
+                if not latest:
+                    return None
+                installable = filter_installable_releases(get_onix_versions())
+                for tag, url, fname, digest in installable:
+                    if versions_equal(tag, latest):
+                        return (tag, url, fname, digest, latest, True)
+                if installable:
+                    tag, url, fname, digest = installable[0]
+                    return (tag, url, fname, digest, latest, False)
+                return None
+
+            def fetched(ok, result):
+                if not result:
+                    self.log(tr.get("update.no_releases"))
+                    return
+                tag, url, fname, digest, latest, exact = result
+                if not exact:
+                    # Never silently install a different version.
+                    if not self.confirm(
+                        tr.get("update.version_not_found", latest)
+                        + "\n" + tr.get("update.using_fallback", tag)
+                    ):
+                        return
+                self._install_package(tag, url, fname, digest, mode=0)
+
+            self.start_worker(fetch, fetched)
+
+        def toggle_pyroclastic(self):
+            installed = self.pyro_installed
+
+            def work(progress, log):
+                if installed:
+                    return uninstall_pyroclastic()
+                return install_pyroclastic()
+
+            self.start_worker(work, lambda ok, r: self.refresh_status())
+
+        def show_folder_menu(self):
+            menu = QMenu(self)
+            install_action = menu.addAction(tr.get("gui.install_folder"))
+            save_action = menu.addAction(tr.get("gui.save_folder"))
+            chosen = menu.exec(
+                self.folder_button.mapToGlobal(
+                    self.folder_button.rect().bottomLeft()
+                )
+            )
+            if chosen is install_action:
+                open_folder(get_minecraft_install_folder())
+            elif chosen is save_action:
+                folders = save_data_folders()
+                if folders:
+                    open_folder(folders[0])
+                else:
+                    self.log("❌ セーブデータフォルダが見つかりません")
+
+    app = QApplication(sys.argv)
+    if not is_admin():
+        answer = QMessageBox.question(
+            None,
+            "Minecraft Bedrock Edition Updater",
+            "このツールは管理者権限が必要です。\n"
+            "UAC を承認して管理者権限で再起動しますか？\n"
+            "（「いいえ」で非管理者モードのまま起動します）",
+        )
+        if answer == QMessageBox.Yes:
+            if elevate_and_exit():
+                return 0
+            QMessageBox.warning(
+                None, "Minecraft Bedrock Edition Updater",
+                "昇格できませんでした。非管理者モードで起動します。",
+            )
+    window = MainWindow()
+    window.show()
+    return app.exec()
 
 
 if __name__ == "__main__":
     was_elevated = os.path.exists(ELEVATION_MARKER)
     try:
-        main()
+        if "--cli" in sys.argv:
+            main()
+        else:
+            sys.exit(run_gui())
     except KeyboardInterrupt:
         print("\n終了します…")
     except SystemExit:
